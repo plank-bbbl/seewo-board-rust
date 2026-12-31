@@ -2,18 +2,24 @@
 //! 备课模式（标题栏+Ribbon+页面栏+课件画布+右侧属性面板+状态栏）
 //! + 授课模式（全屏画布+底部悬浮工具条）。跨平台 egui。
 
+pub mod enbx;
+
 use egui::{Color32, Pos2, Rect, RichText, Stroke, Vec2};
+use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 pub type Rgba = [u8; 4];
-const PAGE_W: f32 = 1280.0;
-const PAGE_H: f32 = 720.0;
+pub const PAGE_W: f32 = 1280.0;
+pub const PAGE_H: f32 = 720.0;
 const GREEN: Color32 = Color32::from_rgb(0, 176, 96);
 const DARK: Color32 = Color32::from_rgb(38, 42, 48);
 const INK: Color32 = Color32::from_rgb(45, 50, 58);
 const MUTED: Color32 = Color32::from_rgb(120, 128, 138);
 
 // ---------- data model ----------
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct Run { pub text: String, pub size: f32, pub color: Rgba, pub bold: bool }
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub enum Obj {
     Pen { pts: Vec<[f32; 2]>, widths: Vec<f32>, color: Rgba, alpha: u8 },
@@ -23,6 +29,10 @@ pub enum Obj {
     Arrow { a: [f32; 2], b: [f32; 2], color: Rgba, width: f32 },
     Poly { pts: Vec<[f32; 2]>, color: Rgba, width: f32, closed: bool },
     Text { pos: [f32; 2], text: String, size: f32, color: Rgba },
+    RichText { pos: [f32; 2], size: [f32; 2], runs: Vec<Run> },
+    Image { a: [f32; 2], b: [f32; 2], png_b64: String },
+    Shape { kind: String, a: [f32; 2], b: [f32; 2], stroke: Rgba, width: f32, fill: Option<Rgba> },
+    Media { a: [f32; 2], b: [f32; 2], label: String },
 }
 
 impl Obj {
@@ -31,9 +41,11 @@ impl Obj {
             Obj::Pen { pts, .. } | Obj::Poly { pts, .. } => pts.iter().fold(Rect::NOTHING, |r, p| {
                 r.union(Rect::from_center_size(Pos2::new(p[0], p[1]), Vec2::splat(4.0)))
             }),
-            Obj::Line { a, b, .. } | Obj::Rect { a, b, .. } | Obj::Ellipse { a, b, .. } | Obj::Arrow { a, b, .. } => {
+            Obj::Line { a, b, .. } | Obj::Rect { a, b, .. } | Obj::Ellipse { a, b, .. } | Obj::Arrow { a, b, .. }
+            | Obj::Image { a, b, .. } | Obj::Shape { a, b, .. } | Obj::Media { a, b, .. } => {
                 Rect::from_two_pos(Pos2::new(a[0], a[1]), Pos2::new(b[0], b[1]))
             }
+            Obj::RichText { pos, size, .. } => Rect::from_min_size(Pos2::new(pos[0], pos[1]), Vec2::new(size[0], size[1])),
             Obj::Text { pos, text, size, .. } => Rect::from_min_size(
                 Pos2::new(pos[0], pos[1]),
                 Vec2::new(text.chars().count() as f32 * size * 0.95, size * 1.3),
@@ -44,8 +56,9 @@ impl Obj {
         let mv = |p: &mut [f32; 2]| { p[0] += d.x; p[1] += d.y; };
         match self {
             Obj::Pen { pts, .. } | Obj::Poly { pts, .. } => pts.iter_mut().for_each(mv),
-            Obj::Line { a, b, .. } | Obj::Rect { a, b, .. } | Obj::Ellipse { a, b, .. } | Obj::Arrow { a, b, .. } => { mv(a); mv(b); }
-            Obj::Text { pos, .. } => mv(pos),
+            Obj::Line { a, b, .. } | Obj::Rect { a, b, .. } | Obj::Ellipse { a, b, .. } | Obj::Arrow { a, b, .. }
+            | Obj::Image { a, b, .. } | Obj::Shape { a, b, .. } | Obj::Media { a, b, .. } => { mv(a); mv(b); }
+            Obj::Text { pos, .. } | Obj::RichText { pos, .. } => mv(pos),
         }
     }
     fn hit(&self, p: Pos2, tol: f32) -> bool {
@@ -61,7 +74,8 @@ impl Obj {
         match self {
             Obj::Pen { .. } => "笔迹", Obj::Line { .. } => "直线", Obj::Rect { .. } => "矩形",
             Obj::Ellipse { .. } => "椭圆", Obj::Arrow { .. } => "箭头", Obj::Poly { .. } => "图形",
-            Obj::Text { .. } => "文本",
+            Obj::Text { .. } | Obj::RichText { .. } => "文本",
+            Obj::Image { .. } => "图片", Obj::Shape { .. } => "形状", Obj::Media { .. } => "媒体",
         }
     }
 }
@@ -73,22 +87,28 @@ fn dist_seg(p: Pos2, a: Pos2, b: Pos2) -> f32 {
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Debug)]
-pub enum Bg { White, Blackboard, Grid, Lines }
+pub enum Bg { White, Blackboard, Grid, Lines, Custom(Rgba) }
 impl Bg {
     fn base(&self) -> Color32 {
         match self {
             Bg::White | Bg::Grid | Bg::Lines => Color32::WHITE,
             Bg::Blackboard => Color32::from_rgb(38, 74, 58),
+            Bg::Custom(c) => col(*c),
         }
     }
     fn name(&self) -> &'static str {
-        match self { Bg::White => "白板", Bg::Blackboard => "黑板", Bg::Grid => "网格", Bg::Lines => "横线" }
+        match self { Bg::White => "白板", Bg::Blackboard => "黑板", Bg::Grid => "网格", Bg::Lines => "横线", Bg::Custom(_) => "课件背景" }
     }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-pub struct Page { pub objects: Vec<Obj>, pub bg: Bg }
-impl Default for Page { fn default() -> Self { Self { objects: vec![], bg: Bg::White } } }
+pub struct Page {
+    pub objects: Vec<Obj>, pub bg: Bg,
+    /// .enbx 答案层（带 Animations、点击后出现的元素）
+    #[serde(default)]
+    pub answer_objects: Vec<Obj>,
+}
+impl Default for Page { fn default() -> Self { Self { objects: vec![], bg: Bg::White, answer_objects: vec![] } } }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Board { pub pages: Vec<Page> }
@@ -219,6 +239,8 @@ pub struct App {
     themed: bool,
     frames: u32,
     shot_path: Option<String>,
+    show_answers: bool,
+    textures: HashMap<u64, egui::TextureHandle>,
 }
 
 impl Default for App {
@@ -239,8 +261,14 @@ impl Default for App {
             names: "小明\n小红\n小刚\n小丽".into(), picked: String::new(),
             timer_secs: 60.0, timer_end: None, themed: false, frames: 0,
             shot_path: std::env::var("SEEWO_SHOT").ok(),
+            show_answers: std::env::var("SEEWO_HIDE_ANSWERS").is_err(),
+            textures: HashMap::new(),
         };
         if demo { app.seed_demo(); }
+        if let Ok(path) = std::env::var("SEEWO_OPEN") {
+            app.file_path = path;
+            app.open();
+        }
         app
     }
 }
@@ -262,9 +290,9 @@ impl App {
         objs.push(Obj::Arrow { a: [470.0, 540.0], b: [760.0, 540.0], color: [240, 140, 20, 255], width: 5.0 });
         self.board.pages.push(Page {
             objects: vec![Obj::Text { pos: [120.0, 100.0], text: "课堂练习".into(), size: 44.0, color: [255, 255, 255, 255] }],
-            bg: Bg::Blackboard,
+            bg: Bg::Blackboard, answer_objects: vec![],
         });
-        self.board.pages.push(Page { objects: vec![], bg: Bg::Grid });
+        self.board.pages.push(Page { objects: vec![], bg: Bg::Grid, answer_objects: vec![] });
     }
     fn push_undo(&mut self) {
         self.undo.push((self.page, self.board.pages[self.page].objects.clone()));
@@ -294,20 +322,71 @@ impl App {
         }
     }
     fn open(&mut self) {
+        let lower = self.file_path.to_ascii_lowercase();
+        if lower.ends_with(".enbx") || lower.ends_with(".enxb") {
+            match std::fs::read(&self.file_path) {
+                Ok(bytes) => self.import_enbx(&bytes, &self.file_path.clone()),
+                Err(e) => self.status = format!("打开失败: {e}（检查路径，Android 请填 /sdcard/Download/课件.enbx 这类完整路径）"),
+            }
+            return;
+        }
         match std::fs::read_to_string(&self.file_path) {
             Ok(s) => match serde_json::from_str::<Board>(&s) {
                 Ok(b) if !b.pages.is_empty() => {
-                    self.board = b; self.page = 0; self.dirty = false;
+                    self.board = b; self.page = 0; self.selected = None; self.dirty = false;
                     self.status = format!("已打开 {}", self.file_path);
                 }
-                _ => self.status = "打开失败: 文件格式不对".into(),
+                _ => self.status = "打开失败: 文件格式不对（课件请用 .enbx/.enxb）".into(),
             },
             Err(e) => self.status = format!("打开失败: {e}"),
         }
     }
+    fn import_enbx(&mut self, bytes: &[u8], name: &str) {
+        match enbx::parse_enbx(bytes) {
+            Ok(imp) => {
+                let pages = imp.board.pages.len();
+                let answers: usize = imp.board.pages.iter().map(|p| p.answer_objects.len()).sum();
+                self.board = imp.board;
+                self.page = 0;
+                self.selected = None;
+                self.undo.clear(); self.redo.clear();
+                self.zoom = 1.0; self.pan = Vec2::ZERO;
+                self.dirty = false;
+                if let Some(t) = &imp.title { self.course_name = t.clone(); }
+                self.file_path = "board.json".into();
+                self.status = format!("已导入希沃课件 {name}：{pages} 页，答案层 {answers} 个（可书写/保存 JSON/导出 PNG）{}",
+                    if imp.warnings.is_empty() { String::new() } else { format!("；{}", imp.warnings.join("；")) });
+            }
+            Err(e) => self.status = format!("导入失败: {e}"),
+        }
+    }
+    fn ensure_textures(&mut self, ctx: &egui::Context) {
+        let mut wanted: Vec<String> = vec![];
+        for pg in &self.board.pages {
+            for o in pg.objects.iter().chain(pg.answer_objects.iter()) {
+                if let Obj::Image { png_b64, .. } = o {
+                    if !self.textures.contains_key(&image_key(png_b64)) {
+                        wanted.push(png_b64.clone());
+                    }
+                }
+            }
+        }
+        for b64 in wanted {
+            if let Some(bytes) = b64_decode(&b64) {
+                if let Ok(img) = image::load_from_memory(&bytes) {
+                    let rgba = img.to_rgba8();
+                    let (w, h) = (rgba.width() as usize, rgba.height() as usize);
+                    let color = egui::ColorImage::from_rgba_unmultiplied([w, h], rgba.as_raw());
+                    let tex = ctx.load_texture(format!("enbx-{}", image_key(&b64)), color,
+                        egui::TextureOptions::LINEAR);
+                    self.textures.insert(image_key(&b64), tex);
+                }
+            }
+        }
+    }
     fn export_png(&mut self) {
         let path = "board.png";
-        match render_png(&self.board.pages[self.page], PAGE_W as u32, PAGE_H as u32) {
+        match render_png(&self.board.pages[self.page], PAGE_W as u32, PAGE_H as u32, self.show_answers) {
             Ok(img) => match img.save(path) {
                 Ok(_) => self.status = format!("已导出 {path}"),
                 Err(e) => self.status = format!("导出失败: {e}"),
@@ -329,7 +408,150 @@ impl App {
 
 fn col(c: Rgba) -> Color32 { Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]) }
 
-fn draw_obj(p: &egui::Painter, o: &Obj, origin: Pos2, zoom: f32) {
+
+
+// ---------- pen stroke compression ----------
+// 笔迹存储：Obj::Pen { pts, widths } 随课件 JSON 保存。乱涂会产生上万点，
+// 三道压缩：①采样最小间距过滤（书写时）②落笔 RDP 抽稀保形 ③坐标/宽度保留 1 位小数。
+pub fn round1(v: f32) -> f32 { (v * 10.0).round() / 10.0 }
+
+/// Ramer-Douglas-Peucker 抽稀，返回保留点下标（首尾必留）。
+pub fn rdp_keep(pts: &[[f32; 2]], eps: f32) -> Vec<usize> {
+    if pts.len() <= 2 { return (0..pts.len()).collect(); }
+    let mut keep = vec![false; pts.len()];
+    keep[0] = true;
+    keep[pts.len() - 1] = true;
+    let mut stack = vec![(0usize, pts.len() - 1)];
+    while let Some((a, b)) = stack.pop() {
+        if b <= a + 1 { continue; }
+        let (pa, pb) = (Pos2::new(pts[a][0], pts[a][1]), Pos2::new(pts[b][0], pts[b][1]));
+        let (mut best, mut best_d) = (a, 0.0f32);
+        for i in (a + 1)..b {
+            let d = dist_seg(Pos2::new(pts[i][0], pts[i][1]), pa, pb);
+            if d > best_d { best_d = d; best = i; }
+        }
+        if best_d > eps {
+            keep[best] = true;
+            stack.push((a, best));
+            stack.push((best, b));
+        }
+    }
+    keep.iter().enumerate().filter(|(_, k)| **k).map(|(i, _)| i).collect()
+}
+
+/// 落笔压缩：RDP(eps=1.2 页坐标) + 坐标/宽度 1 位小数。
+pub fn compress_pen(pts: &[[f32; 2]], widths: &[f32]) -> (Vec<[f32; 2]>, Vec<f32>) {
+    let keep = rdp_keep(pts, 1.2);
+    let pts2 = keep.iter().map(|&i| [round1(pts[i][0]), round1(pts[i][1])]).collect();
+    let widths2 = keep.iter().map(|&i| round1(widths.get(i).copied().unwrap_or(3.0))).collect();
+    (pts2, widths2)
+}
+
+// ---------- base64 + image helpers (for .enbx pictures) ----------
+const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+pub fn b64_encode(data: &[u8]) -> String {
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(B64[(n >> 18) as usize & 63] as char);
+        out.push(B64[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { B64[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { B64[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut vals = vec![];
+    for c in s.bytes() {
+        if c == b'=' { break; }
+        vals.push(B64.iter().position(|&x| x == c)? as u32);
+    }
+    let mut out = vec![];
+    for chunk in vals.chunks(4) {
+        let mut n = 0u32;
+        for (i, v) in chunk.iter().enumerate() { n |= v << (18 - 6 * i); }
+        out.push((n >> 16) as u8);
+        if chunk.len() > 2 { out.push((n >> 8) as u8); }
+        if chunk.len() > 3 { out.push(n as u8); }
+    }
+    Some(out)
+}
+/// Decode png/jpg/etc and re-encode as PNG base64 for storage in the board JSON.
+pub fn image_to_png_b64(data: &[u8]) -> Option<String> {
+    let img = image::load_from_memory(data).ok()?;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut buf, image::ImageFormat::Png).ok()?;
+    Some(b64_encode(&buf.into_inner()))
+}
+pub fn image_key(png_b64: &str) -> u64 {
+    // FNV-1a over the payload; texture cache key
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in png_b64.bytes() { h ^= b as u64; h = h.wrapping_mul(0x100000001b3); }
+    h
+}
+
+fn char_w(c: char, size: f32) -> f32 {
+    if (c as u32) > 0x2e7f { size } else if c == ' ' { size * 0.32 } else { size * 0.55 }
+}
+
+/// Lay out rich-text runs with wrapping inside box width; returns
+/// (x, y, text, size, color, bold) segments in page coordinates.
+fn layout_runs(pos: [f32; 2], box_w: f32, runs: &[Run]) -> Vec<(f32, f32, String, f32, Rgba, bool)> {
+    let mut segs = vec![];
+    let (mut x, mut y) = (pos[0], pos[1]);
+    let mut line_h = runs.iter().map(|r| r.size).fold(0.0f32, f32::max) * 1.3;
+    if line_h == 0.0 { line_h = 36.0; }
+    for run in runs {
+        let mut cur = String::new();
+        let mut cur_x = x;
+        let flush = |segs: &mut Vec<(f32, f32, String, f32, Rgba, bool)>, cur: &mut String, cx: f32, y: f32| {
+            if !cur.is_empty() {
+                segs.push((cx, y, std::mem::take(cur), run.size, run.color, run.bold));
+            }
+        };
+        for c in run.text.chars() {
+            if c == '\n' {
+                flush(&mut segs, &mut cur, cur_x, y);
+                x = pos[0]; cur_x = x; y += line_h;
+                continue;
+            }
+            let w = char_w(c, run.size);
+            if x + w > pos[0] + box_w.max(40.0) && x > pos[0] {
+                flush(&mut segs, &mut cur, cur_x, y);
+                x = pos[0]; cur_x = x; y += line_h;
+            }
+            if cur.is_empty() { cur_x = x; }
+            cur.push(c);
+            x += w;
+        }
+        flush(&mut segs, &mut cur, cur_x, y);
+    }
+    segs
+}
+
+fn shape_points(kind: &str, a: [f32; 2], b: [f32; 2]) -> Vec<[f32; 2]> {
+    let (x0, y0, x1, y1) = (a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1]));
+    let (cx, cy, w, h) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, x1 - x0, y1 - y0);
+    match kind {
+        "triangle" => vec![[cx, y0], [x1, y1], [x0, y1]],
+        "diamond" => vec![[cx, y0], [x1, cy], [cx, y1], [x0, cy]],
+        "pentagon" | "hexagon" => {
+            let n = if kind == "pentagon" { 5 } else { 6 };
+            (0..n).map(|i| {
+                let t = -std::f32::consts::FRAC_PI_2 + i as f32 / n as f32 * std::f32::consts::TAU;
+                [cx + t.cos() * w / 2.0, cy + t.sin() * h / 2.0]
+            }).collect()
+        }
+        "ellipse" => (0..=64).map(|i| {
+            let t = i as f32 / 64.0 * std::f32::consts::TAU;
+            [cx + t.cos() * w / 2.0, cy + t.sin() * h / 2.0]
+        }).collect(),
+        _ => vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+    }
+}
+
+fn draw_obj(p: &egui::Painter, o: &Obj, origin: Pos2, zoom: f32, textures: Option<&HashMap<u64, egui::TextureHandle>>) {
     let t = |x: f32, y: f32| origin + Vec2::new(x, y) * zoom;
     match o {
         Obj::Pen { pts, widths, color, alpha } => {
@@ -374,11 +596,69 @@ fn draw_obj(p: &egui::Painter, o: &Obj, origin: Pos2, zoom: f32) {
             p.text(t(pos[0], pos[1]), egui::Align2::LEFT_TOP, text,
                 egui::FontId::proportional((size * zoom).max(4.0)), col(*color));
         }
+        Obj::RichText { pos, size, runs } => {
+            for (x, y, text, sz, color, bold) in layout_runs(*pos, size[0], runs) {
+                let font = egui::FontId::proportional((sz * zoom).max(4.0));
+                p.text(t(x, y), egui::Align2::LEFT_TOP, &text, font.clone(), col(color));
+                if bold {
+                    // 无粗体字族时偏移重绘模拟加粗
+                    p.text(t(x, y) + Vec2::new(0.7 * zoom, 0.0), egui::Align2::LEFT_TOP, &text, font, col(color));
+                }
+            }
+        }
+        Obj::Image { a, b, png_b64 } => {
+            let rect = Rect::from_two_pos(t(a[0], a[1]), t(b[0], b[1]));
+            match textures.and_then(|m| m.get(&image_key(png_b64))) {
+                Some(tex) => {
+                    p.image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                }
+                None => {
+                    p.rect_filled(rect, 2.0, Color32::from_rgb(226, 232, 238));
+                    p.text(rect.center(), egui::Align2::CENTER_CENTER, "图片",
+                        egui::FontId::proportional((20.0 * zoom).max(6.0)), MUTED);
+                }
+            }
+        }
+        Obj::Shape { kind, a, b, stroke, width, fill } => {
+            let st = Stroke::new((width * zoom).max(0.6), col(*stroke));
+            if kind == "line" || kind == "arrow" {
+                p.line_segment([t(a[0], a[1]), t(b[0], b[1])], st);
+                if kind == "arrow" {
+                    let (pa, pb) = (t(a[0], a[1]), t(b[0], b[1]));
+                    let dir = (pb - pa).normalized();
+                    let side = Vec2::new(-dir.y, dir.x);
+                    let head = 16.0 * zoom;
+                    p.line_segment([pb, pb - dir * head + side * head * 0.45], st);
+                    p.line_segment([pb, pb - dir * head - side * head * 0.45], st);
+                }
+            } else {
+                let pts: Vec<Pos2> = shape_points(kind, *a, *b).iter().map(|q| t(q[0], q[1])).collect();
+                if let Some(f) = fill {
+                    if f[3] > 0 {
+                        p.add(egui::Shape::convex_polygon(pts.clone(), col(*f), Stroke::NONE));
+                    }
+                }
+                let mut closed = pts;
+                if let Some(first) = closed.first().copied() { closed.push(first); }
+                p.add(egui::Shape::line(closed, st));
+            }
+        }
+        Obj::Media { a, b, label } => {
+            let rect = Rect::from_two_pos(t(a[0], a[1]), t(b[0], b[1]));
+            p.rect_filled(rect, 6.0, Color32::from_rgb(38, 42, 48));
+            p.circle_stroke(rect.center() + Vec2::new(0.0, -14.0 * zoom), 20.0 * zoom,
+                Stroke::new(2.0, Color32::WHITE));
+            p.text(rect.center() + Vec2::new(0.0, -14.0 * zoom), egui::Align2::CENTER_CENTER, "▶",
+                egui::FontId::proportional((20.0 * zoom).max(6.0)), Color32::WHITE);
+            p.text(rect.center() + Vec2::new(0.0, 22.0 * zoom), egui::Align2::CENTER_CENTER,
+                format!("{label}（占位，不播放）"),
+                egui::FontId::proportional((17.0 * zoom).max(6.0)), Color32::from_rgb(200, 206, 214));
+        }
     }
 }
 
 // ---------- PNG export (small software rasterizer) ----------
-fn render_png(page: &Page, w: u32, h: u32) -> Result<image::RgbaImage, String> {
+fn render_png(page: &Page, w: u32, h: u32, show_answers: bool) -> Result<image::RgbaImage, String> {
     let bg = page.bg.base();
     let mut img = image::RgbaImage::from_pixel(w, h, image::Rgba([bg.r(), bg.g(), bg.b(), 255]));
     fn put(img: &mut image::RgbaImage, x: i32, y: i32, c: Rgba, r: i32) {
@@ -401,7 +681,9 @@ fn render_png(page: &Page, w: u32, h: u32) -> Result<image::RgbaImage, String> {
             put(img, (a[0] + (b[0] - a[0]) * t) as i32, (a[1] + (b[1] - a[1]) * t) as i32, c, (width / 2.0).max(1.0) as i32);
         }
     }
-    for o in &page.objects {
+    let all: Vec<&Obj> = page.objects.iter()
+        .chain(if show_answers { page.answer_objects.iter() } else { [].iter() }).collect();
+    for o in all {
         match o {
             Obj::Pen { pts, widths, color, alpha } => {
                 let mut c = *color; c[3] = *alpha;
@@ -435,6 +717,69 @@ fn render_png(page: &Page, w: u32, h: u32) -> Result<image::RgbaImage, String> {
                 for (i, _) in text.chars().enumerate() {
                     let x = pos[0] + i as f32 * size * 0.95;
                     seg(&mut img, [x, pos[1] + size], [x + size * 0.8, pos[1] + size], *color, 2.0);
+                }
+            }
+            Obj::RichText { pos, size, runs } => {
+                for (x, y, text, sz, color, _) in layout_runs(*pos, size[0], runs) {
+                    let wdt: f32 = text.chars().map(|c| char_w(c, sz)).sum();
+                    seg(&mut img, [x, y + sz], [x + wdt, y + sz], color, 2.5);
+                }
+            }
+            Obj::Image { a, b, png_b64 } => {
+                if let Some(bytes) = b64_decode(png_b64) {
+                    if let Ok(src) = image::load_from_memory(&bytes) {
+                        let src = src.to_rgba8();
+                        let (x0, y0) = (a[0].min(b[0]) as i32, a[1].min(b[1]) as i32);
+                        let (dw, dh) = ((b[0] - a[0]).abs() as i32, (b[1] - a[1]).abs() as i32);
+                        for dy in 0..dh.max(0) {
+                            for dx in 0..dw.max(0) {
+                                let sx = (dx as f32 / dw.max(1) as f32 * src.width() as f32) as u32;
+                                let sy = (dy as f32 / dh.max(1) as f32 * src.height() as f32) as u32;
+                                let (px, py) = (x0 + dx, y0 + dy);
+                                if px >= 0 && py >= 0 && (px as u32) < img.width() && (py as u32) < img.height() {
+                                    let p = *src.get_pixel(sx.min(src.width() - 1), sy.min(src.height() - 1));
+                                    img.put_pixel(px as u32, py as u32, p);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Obj::Shape { kind, a, b, stroke, width, fill } => {
+                if kind == "line" || kind == "arrow" {
+                    seg(&mut img, *a, *b, *stroke, *width);
+                } else {
+                    let pts = shape_points(kind, *a, *b);
+                    if let Some(f) = fill {
+                        if f[3] > 0 {
+                            // scanline fill for convex shapes
+                            let (y0, y1) = (a[1].min(b[1]) as i32, a[1].max(b[1]) as i32);
+                            for y in y0..=y1 {
+                                let mut xs: Vec<f32> = vec![];
+                                for i in 0..pts.len() {
+                                    let (p, q) = (pts[i], pts[(i + 1) % pts.len()]);
+                                    if (p[1] <= y as f32) != (q[1] <= y as f32) {
+                                        xs.push(p[0] + (y as f32 - p[1]) / (q[1] - p[1]) * (q[0] - p[0]));
+                                    }
+                                }
+                                xs.sort_by(|u, v| u.partial_cmp(v).unwrap());
+                                for pair in xs.chunks(2) {
+                                    if pair.len() == 2 {
+                                        seg(&mut img, [pair[0], y as f32], [pair[1], y as f32], *f, 1.5);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for i in 0..pts.len() {
+                        seg(&mut img, pts[i], pts[(i + 1) % pts.len()], *stroke, *width);
+                    }
+                }
+            }
+            Obj::Media { a, b, .. } => {
+                let c = [38, 42, 48, 255];
+                for y in (a[1] as i32)..=(b[1] as i32) {
+                    seg(&mut img, [a[0], y as f32], [b[0], y as f32], c, 1.5);
                 }
             }
         }
@@ -584,8 +929,11 @@ impl App {
                 _ => {}
             }
         }
-        for o in &page.objects { draw_obj(&clip, o, origin, scale); }
-        if let Some(o) = &self.drawing { draw_obj(&clip, o, origin, scale); }
+        for o in &page.objects { draw_obj(&clip, o, origin, scale, Some(&self.textures)); }
+        if self.show_answers {
+            for o in &page.answer_objects { draw_obj(&clip, o, origin, scale, Some(&self.textures)); }
+        }
+        if let Some(o) = &self.drawing { draw_obj(&clip, o, origin, scale, Some(&self.textures)); }
         if let Some(sel) = self.selected {
             if let Some(o) = self.board.pages[self.page].objects.get(sel) {
                 let b = o.bbox();
@@ -615,7 +963,7 @@ impl App {
                         self.push_undo();
                         let alpha = if self.tool == Tool::Highlighter { 90 } else { 255 };
                         let w0 = if self.tool == Tool::Highlighter { self.width * 3.0 } else { self.width };
-                        self.drawing = Some(Obj::Pen { pts: vec![[w.x, w.y]], widths: vec![w0], color: self.color, alpha });
+                        self.drawing = Some(Obj::Pen { pts: vec![[round1(w.x), round1(w.y)]], widths: vec![round1(w0)], color: self.color, alpha });
                     }
                     Tool::Shape(kind) => {
                         self.push_undo();
@@ -638,13 +986,14 @@ impl App {
                         if let Some(Obj::Pen { pts, widths, .. }) = &mut self.drawing {
                             let last = *pts.last().unwrap();
                             let d = ((w.x - last[0]).powi(2) + (w.y - last[1]).powi(2)).sqrt();
-                            if d > 1.5 / scale {
+                            // 采样最小间距过滤：页坐标至少 2.0（放大时按屏幕 1.5px）
+                            if d > (1.5 / scale).max(2.0) {
                                 let base = if self.tool == Tool::Highlighter { self.width * 3.0 } else { self.width };
                                 let target = base * (1.15 - (d / 60.0).min(0.65));
                                 let prev_w = *widths.last().unwrap();
-                                let mid = [(last[0] + w.x) / 2.0, (last[1] + w.y) / 2.0];
-                                pts.push(mid); widths.push((prev_w + target) / 2.0);
-                                pts.push([w.x, w.y]); widths.push(target);
+                                let mid = [round1((last[0] + w.x) / 2.0), round1((last[1] + w.y) / 2.0)];
+                                pts.push(mid); widths.push(round1((prev_w + target) / 2.0));
+                                pts.push([round1(w.x), round1(w.y)]); widths.push(round1(target));
                             }
                         }
                     }
@@ -670,7 +1019,11 @@ impl App {
                 }
             }
             if resp.drag_stopped() {
-                if let Some(o) = self.drawing.take() {
+                if let Some(mut o) = self.drawing.take() {
+                    if let Obj::Pen { pts, widths, .. } = &mut o {
+                        let (p2, w2) = compress_pen(pts, widths);
+                        *pts = p2; *widths = w2;
+                    }
                     let keep = match &o { Obj::Pen { pts, .. } => pts.len() > 1, _ => true };
                     if keep { self.board.pages[self.page].objects.push(o); }
                 }
@@ -853,7 +1206,7 @@ impl App {
                             let p = ui.painter();
                             p.rect_filled(rect, 3.0, pg.bg.base());
                             let clip = p.with_clip_rect(rect);
-                            for o in &pg.objects { draw_obj(&clip, o, rect.min, 112.0 / PAGE_W); }
+                            for o in &pg.objects { draw_obj(&clip, o, rect.min, 112.0 / PAGE_W, Some(&self.textures)); }
                             p.rect_stroke(rect, 3.0, Stroke::new(if i == self.page { 2.5 } else { 1.0 },
                                 if i == self.page { GREEN } else { Color32::from_rgb(205, 210, 216) }));
                             if resp.clicked() { goto = Some(i); }
@@ -942,6 +1295,8 @@ impl App {
                                 });
                             }
                             ui.add_space(10.0);
+                            ui.checkbox(&mut self.show_answers, "显示答案层");
+                            ui.add_space(6.0);
                             ui.label(RichText::new("工具").color(MUTED).size(12.5));
                             ui.horizontal_wrapped(|ui| {
                                 for (t, name) in [(Tool::Select, "选择"), (Tool::Pen, "钢笔"),
@@ -1053,7 +1408,8 @@ impl App {
                                 if ui.button("打开课件").clicked() { self.open(); }
                                 if ui.button("导出 PNG").clicked() { self.export_png(); }
                             });
-                            ui.label(RichText::new("本地 JSON 工程文件，无云同步。").color(MUTED).size(12.0));
+                            ui.label(RichText::new("支持希沃课件 .enbx / .enxb：路径填课件文件后点「打开课件」，或把文件拖进窗口。导入后保存为 JSON 工程。Android 填完整路径如 /sdcard/Download/课件.enbx；Web 版拖放文件导入。").color(MUTED).size(12.0));
+                            ui.checkbox(&mut self.show_answers, "显示答案层（课件里点击后出现的元素）");
                         }
                         Panel::Share => {
                             ui.label(RichText::new("分享").strong().size(14.0));
@@ -1081,7 +1437,7 @@ impl App {
                                     let p = ui.painter();
                                     if active || resp.hovered() { p.rect_filled(rect, 8.0, Color32::from_rgb(238, 246, 241)); }
                                     let preview = kind.make([0.0, 0.0], [40.0, 30.0], [70, 80, 95, 255], 2.0);
-                                    draw_obj(p, &preview, rect.center() + Vec2::new(-20.0, -22.0), 1.0);
+                                    draw_obj(p, &preview, rect.center() + Vec2::new(-20.0, -22.0), 1.0, None);
                                     p.text(rect.center() + Vec2::new(0.0, 20.0), egui::Align2::CENTER_CENTER, kind.name(),
                                         egui::FontId::proportional(12.0), INK);
                                     if resp.clicked() {
@@ -1319,6 +1675,9 @@ impl App {
                             resp.clicked()
                         };
                         if nav(ui, "↩", "撤销") { self.do_undo(); }
+                        if nav(ui, if self.show_answers { "◉" } else { "◎" }, "答案") {
+                            self.show_answers = !self.show_answers;
+                        }
                         if nav(ui, "‹", "上一页") && self.page > 0 { self.page -= 1; self.selected = None; }
                         ui.label(RichText::new(format!("{}/{}", self.page + 1, self.board.pages.len()))
                             .color(Color32::WHITE).size(14.0));
@@ -1346,6 +1705,31 @@ impl eframe::App for App {
             visuals.window_fill = Color32::WHITE;
             visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0, 176, 96, 60);
             ctx.set_visuals(visuals);
+        }
+        self.ensure_textures(ctx);
+        // 拖放导入 .enbx/.enxb（桌面路径 / Web 文件字节）
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        for f in dropped {
+            let name = f.path.as_ref().map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| f.name.clone());
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".enbx") || lower.ends_with(".enxb") {
+                if let Some(bytes) = &f.bytes {
+                    self.import_enbx(bytes, &name);
+                } else if let Some(path) = &f.path {
+                    match std::fs::read(path) {
+                        Ok(bytes) => self.import_enbx(&bytes, &name),
+                        Err(e) => self.status = format!("导入失败: {e}"),
+                    }
+                }
+            } else if lower.ends_with(".json") {
+                if let Some(path) = &f.path {
+                    self.file_path = path.to_string_lossy().to_string();
+                    self.open();
+                }
+            } else {
+                self.status = format!("不支持拖放 {name}（只收 .enbx/.enxb/.json）");
+            }
         }
         self.frames += 1;
         if let Some(path) = self.shot_path.clone() {
@@ -1455,4 +1839,38 @@ pub fn web_start() {
             Ok(Box::new(App::default()))
         })).await;
     });
+}
+
+#[cfg(test)]
+mod pen_tests {
+    use super::*;
+
+    #[test]
+    fn scribble_compression() {
+        // 模拟一笔上万点乱涂：密集采样 + 抖动
+        let mut pts = vec![];
+        let mut widths = vec![];
+        for i in 0..12_000 {
+            let t = i as f32 / 12_000.0;
+            let x = 100.0 + t * 1000.0 + (t * 900.0).sin() * 18.0;
+            let y = 360.0 + (t * 140.0).sin() * 160.0 + (i % 7) as f32 * 0.37;
+            pts.push([x, y]);
+            widths.push(4.123456);
+        }
+        let raw = Obj::Pen { pts: pts.clone(), widths: widths.clone(), color: [0, 0, 0, 255], alpha: 255 };
+        let raw_json = serde_json::to_string(&raw).unwrap().len();
+        let (p2, w2) = compress_pen(&pts, &widths);
+        let comp = Obj::Pen { pts: p2.clone(), widths: w2, color: [0, 0, 0, 255], alpha: 255 };
+        let comp_json = serde_json::to_string(&comp).unwrap().len();
+        println!("乱涂压缩: {} 点 -> {} 点, JSON {} B -> {} B ({:.1}%)",
+            pts.len(), p2.len(), raw_json, comp_json,
+            comp_json as f32 / raw_json as f32 * 100.0);
+        assert!(p2.len() < pts.len() / 5, "抽稀不够: {} -> {}", pts.len(), p2.len());
+        assert!(comp_json < raw_json / 4);
+        // 保形：首尾保留，坐标 1 位小数
+        assert_eq!(p2.first().unwrap(), &[round1(pts[0][0]), round1(pts[0][1])]);
+        for p in &p2 {
+            assert!((p[0] * 10.0 - (p[0] * 10.0).round()).abs() < 0.01);
+        }
+    }
 }
