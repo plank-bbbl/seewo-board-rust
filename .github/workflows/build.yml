@@ -66,8 +66,8 @@ jobs:
       - name: Build APK (arm64)
         env:
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/26.3.11579264
-        run: cargo apk build --release --target aarch64-linux-android --lib
-      - run: cp target/release/apk/seewo-board-rust.apk seewo-board-rust-android-arm64.apk
+        run: cargo apk build --target aarch64-linux-android --lib
+      - run: cp target/debug/apk/seewo-board-rust.apk seewo-board-rust-android-arm64.apk
       - uses: actions/upload-artifact@v4
         with:
           name: seewo-board-rust-android-arm64.apk
