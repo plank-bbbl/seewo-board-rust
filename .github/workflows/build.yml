@@ -54,13 +54,18 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Setup Android SDK/NDK
-        uses: android-actions/setup-android@v3
-      - run: yes | sdkmanager --licenses > /dev/null; sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
+      - name: Setup Android SDK/NDK (runner preinstalled SDK)
+        run: |
+          export ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
+          SDKM=$(ls $ANDROID_SDK_ROOT/cmdline-tools/*/bin/sdkmanager | head -1)
+          yes | $SDKM --licenses > /dev/null || true
+          $SDKM "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
+          ls $ANDROID_SDK_ROOT/ndk/
       - run: cargo install cargo-apk --locked
       - name: Build APK (arm64)
         env:
-          ANDROID_NDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}/ndk/26.3.11579264
+          ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/26.3.11579264
         run: cargo apk build --release --target aarch64-linux-android --lib
       - run: cp target/release/apk/seewo-board-rust.apk seewo-board-rust-android-arm64.apk
       - uses: actions/upload-artifact@v4
