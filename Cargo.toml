@@ -1,6 +1,6 @@
 [package]
 name = "seewo-board-rust"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "Cross-platform classroom whiteboard rewritten in Rust (unofficial, from scratch)"
 license = "MIT"
@@ -42,6 +42,11 @@ apk_name = "seewo-board-rust"
 [package.metadata.android.application]
 label = "希沃白板5 Rust版"
 theme = "@android:style/Theme.NoTitleBar.Fullscreen"
+
+# 打开强制横屏（左右横屏都可，传感器决定）
+[package.metadata.android.application.activity]
+orientation = "sensorLandscape"
+config_changes = "orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize"
 
 [profile.release]
 opt-level = 3

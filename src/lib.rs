@@ -240,6 +240,9 @@ pub struct App {
     frames: u32,
     shot_path: Option<String>,
     show_answers: bool,
+    pages_open: bool,
+    right_open: bool,
+    layout_init: bool,
     textures: HashMap<u64, egui::TextureHandle>,
 }
 
@@ -262,6 +265,7 @@ impl Default for App {
             timer_secs: 60.0, timer_end: None, themed: false, frames: 0,
             shot_path: std::env::var("SEEWO_SHOT").ok(),
             show_answers: std::env::var("SEEWO_HIDE_ANSWERS").is_err(),
+            pages_open: true, right_open: false, layout_init: false,
             textures: HashMap::new(),
         };
         if demo { app.seed_demo(); }
@@ -894,8 +898,9 @@ impl App {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, if teach { Color32::from_rgb(24, 26, 30) } else { Color32::from_rgb(232, 234, 237) });
 
-        // page rect: 16:9, fit with margin
-        let margin = if teach { 14.0 } else { 26.0 };
+        // page rect: 16:9, fit with margin（手机横屏小高度时边距收紧，画布占满）
+        let compact = rect.height() <= 520.0 || rect.width() <= 900.0;
+        let margin = if compact { if teach { 4.0 } else { 8.0 } } else if teach { 14.0 } else { 26.0 };
         let avail = rect.shrink(margin);
         let scale_fit = (avail.width() / PAGE_W).min(avail.height() / PAGE_H);
         let page_size = Vec2::new(PAGE_W, PAGE_H) * scale_fit;
@@ -1075,16 +1080,23 @@ impl App {
 
     // ---------- prep mode ----------
     fn prep_ui(&mut self, ctx: &egui::Context) {
+        // 手机横屏（小高度/窄宽）紧凑布局；桌面保持原样
+        let screen = ctx.screen_rect();
+        let compact = screen.height() <= 520.0 || screen.width() <= 900.0;
+        if !self.layout_init {
+            self.layout_init = true;
+            if compact { self.pages_open = false; self.right_open = false; }
+        }
         // title bar (dark)
         egui::TopBottomPanel::top("title")
-            .frame(egui::Frame { fill: DARK, inner_margin: egui::Margin::symmetric(14.0, 0.0), ..Default::default() })
-            .exact_height(40.0)
+            .frame(egui::Frame { fill: DARK, inner_margin: egui::Margin::symmetric(if compact { 8.0 } else { 14.0 }, 0.0), ..Default::default() })
+            .exact_height(if compact { 32.0 } else { 40.0 })
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new("▦").color(GREEN).size(17.0));
+                    ui.label(RichText::new("▦").color(GREEN).size(if compact { 14.0 } else { 17.0 }));
                     ui.label(RichText::new(format!("{} - {}", self.course_name,
-                        if self.dirty { "未保存" } else { "已保存" })).color(Color32::WHITE).size(14.0));
-                    ui.add_space(18.0);
+                        if self.dirty { "未保存" } else { "已保存" })).color(Color32::WHITE).size(if compact { 12.5 } else { 14.0 }));
+                    ui.add_space(if compact { 6.0 } else { 18.0 });
                     for (label, panel) in [("文件", Panel::File), ("分享", Panel::Share)] {
                         let b = egui::Button::new(RichText::new(label).color(Color32::from_rgb(220, 224, 230)).size(13.0))
                             .fill(Color32::TRANSPARENT).stroke(Stroke::NONE);
@@ -1092,7 +1104,23 @@ impl App {
                             self.panel = if self.panel == panel { Panel::None } else { panel };
                         }
                     }
+                    if compact {
+                        // 手机上页面栏/属性面板默认收起，标题栏开关抽屉
+                        for (label, open) in [("页面", self.pages_open), ("属性", self.right_open)] {
+                            let b = egui::Button::new(RichText::new(label)
+                                .color(if open { GREEN } else { Color32::from_rgb(220, 224, 230) }).size(12.5))
+                                .fill(Color32::TRANSPARENT).stroke(Stroke::NONE);
+                            if ui.add(b).clicked() {
+                                if label == "页面" { self.pages_open = !self.pages_open; }
+                                else { self.right_open = !self.right_open; }
+                            }
+                        }
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if compact {
+                            ui.label(RichText::new("非官方").color(MUTED).size(11.0));
+                            return;
+                        }
                         ui.label(RichText::new("✕").color(MUTED).size(14.0));
                         ui.add_space(10.0);
                         ui.label(RichText::new("▢").color(MUTED).size(14.0));
@@ -1106,15 +1134,15 @@ impl App {
 
         // ribbon
         egui::TopBottomPanel::top("ribbon")
-            .frame(egui::Frame { fill: Color32::WHITE, inner_margin: egui::Margin::symmetric(10.0, 6.0),
+            .frame(egui::Frame { fill: Color32::WHITE, inner_margin: egui::Margin::symmetric(if compact { 6.0 } else { 10.0 }, if compact { 3.0 } else { 6.0 }),
                 stroke: Stroke::new(1.0, Color32::from_rgb(228, 231, 235)), ..Default::default() })
-            .exact_height(76.0)
+            .exact_height(if compact { 54.0 } else { 76.0 })
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    let teach = egui::Button::new(RichText::new("▶ 开始授课").color(Color32::WHITE).size(15.0).strong())
-                        .fill(GREEN).rounding(6.0).min_size(Vec2::new(118.0, 46.0));
+                    let teach = egui::Button::new(RichText::new("▶ 开始授课").color(Color32::WHITE).size(if compact { 13.0 } else { 15.0 }).strong())
+                        .fill(GREEN).rounding(6.0).min_size(if compact { Vec2::new(92.0, 36.0) } else { Vec2::new(118.0, 46.0) });
                     if ui.add(teach).clicked() { self.mode = Mode::Teach; self.panel = Panel::None; }
-                    ui.add_space(10.0);
+                    ui.add_space(if compact { 4.0 } else { 10.0 });
                     ui.separator();
                     let items: [(&str, Panel, Color32); 11] = [
                         ("文本", Panel::None, Color32::from_rgb(60, 130, 220)),
@@ -1134,14 +1162,14 @@ impl App {
                             for (label, panel, color) in items {
                                 let active = (label == "文本" && self.tool == Tool::Text)
                                     || (panel != Panel::None && self.panel == panel);
-                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(66.0, 62.0), egui::Sense::click());
+                                let (rect, resp) = ui.allocate_exact_size(if compact { Vec2::new(52.0, 46.0) } else { Vec2::new(66.0, 62.0) }, egui::Sense::click());
                                 let p = ui.painter();
                                 if active || resp.hovered() {
                                     p.rect_filled(rect, 8.0, Color32::from_rgb(238, 246, 241));
                                 }
-                                draw_icon(p, label, rect.center() + Vec2::new(0.0, -10.0), color);
-                                p.text(rect.center() + Vec2::new(0.0, 17.0), egui::Align2::CENTER_CENTER, label,
-                                    egui::FontId::proportional(12.5), INK);
+                                draw_icon(p, label, rect.center() + Vec2::new(0.0, if compact { -8.0 } else { -10.0 }), color);
+                                p.text(rect.center() + Vec2::new(0.0, if compact { 13.0 } else { 17.0 }), egui::Align2::CENTER_CENTER, label,
+                                    egui::FontId::proportional(if compact { 11.0 } else { 12.5 }), INK);
                                 if resp.clicked() {
                                     if label == "文本" {
                                         self.tool = Tool::Text;
@@ -1160,15 +1188,17 @@ impl App {
         // status bar
         egui::TopBottomPanel::bottom("status")
             .frame(egui::Frame { fill: Color32::from_rgb(247, 248, 250),
-                inner_margin: egui::Margin::symmetric(14.0, 0.0),
+                inner_margin: egui::Margin::symmetric(if compact { 8.0 } else { 14.0 }, 0.0),
                 stroke: Stroke::new(1.0, Color32::from_rgb(228, 231, 235)), ..Default::default() })
-            .exact_height(28.0)
+            .exact_height(if compact { 22.0 } else { 28.0 })
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.label(RichText::new(format!("课件  第{}页，共{}页", self.page + 1, self.board.pages.len()))
                         .color(MUTED).size(12.5));
-                    ui.add_space(16.0);
-                    ui.label(RichText::new(&self.status).color(MUTED).size(12.5));
+                    if !compact {
+                        ui.add_space(16.0);
+                        ui.label(RichText::new(&self.status).color(MUTED).size(12.5));
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button("＋").clicked() { self.zoom = (self.zoom * 1.2).min(5.0); }
                         ui.label(RichText::new(format!("{:.0}%", self.zoom * 100.0)).color(INK).size(12.5));
@@ -1178,16 +1208,33 @@ impl App {
                 });
             });
 
-        // left page column
+        // left page column（手机上可收起成窄条）
+        let pages_collapsed = compact && !self.pages_open;
         egui::SidePanel::left("pages")
             .frame(egui::Frame { fill: Color32::from_rgb(245, 246, 248),
-                inner_margin: egui::Margin::same(10.0),
+                inner_margin: egui::Margin::same(if compact { 6.0 } else { 10.0 }),
                 stroke: Stroke::new(1.0, Color32::from_rgb(228, 231, 235)), ..Default::default() })
-            .exact_width(152.0)
+            .exact_width(if pages_collapsed { 40.0 } else if compact { 122.0 } else { 152.0 })
             .show(ctx, |ui| {
+                if pages_collapsed {
+                    ui.vertical_centered(|ui| {
+                        if ui.button("»").clicked() { self.pages_open = true; }
+                        ui.add_space(6.0);
+                        if ui.button("＋").clicked() {
+                            self.board.pages.push(Page::default());
+                            self.page = self.board.pages.len() - 1;
+                            self.selected = None; self.dirty = true;
+                        }
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(format!("{}/{}", self.page + 1, self.board.pages.len()))
+                            .color(MUTED).size(11.0));
+                    });
+                    return;
+                }
+                if compact && ui.small_button("« 收起页面").clicked() { self.pages_open = false; }
                 let new_btn = egui::Button::new(RichText::new("＋ 新建页面").color(GREEN).size(13.5))
                     .fill(Color32::WHITE).stroke(Stroke::new(1.0, Color32::from_rgb(205, 225, 215)))
-                    .rounding(6.0).min_size(Vec2::new(130.0, 34.0));
+                    .rounding(6.0).min_size(if compact { Vec2::new(104.0, 30.0) } else { Vec2::new(130.0, 34.0) });
                 if ui.add(new_btn).clicked() {
                     self.board.pages.push(Page::default());
                     self.page = self.board.pages.len() - 1;
@@ -1202,11 +1249,12 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(format!("{}", i + 1)).color(
                                 if i == self.page { GREEN } else { MUTED }).size(12.5));
-                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(112.0, 63.0), egui::Sense::click());
+                            let thumb_w = if compact { 84.0 } else { 112.0 };
+                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(thumb_w, thumb_w * 9.0 / 16.0), egui::Sense::click());
                             let p = ui.painter();
                             p.rect_filled(rect, 3.0, pg.bg.base());
                             let clip = p.with_clip_rect(rect);
-                            for o in &pg.objects { draw_obj(&clip, o, rect.min, 112.0 / PAGE_W, Some(&self.textures)); }
+                            for o in &pg.objects { draw_obj(&clip, o, rect.min, thumb_w / PAGE_W, Some(&self.textures)); }
                             p.rect_stroke(rect, 3.0, Stroke::new(if i == self.page { 2.5 } else { 1.0 },
                                 if i == self.page { GREEN } else { Color32::from_rgb(205, 210, 216) }));
                             if resp.clicked() { goto = Some(i); }
@@ -1233,14 +1281,16 @@ impl App {
                 }
             });
 
-        // right panel
-        if ctx.screen_rect().width() > 920.0 {
+        // right panel（桌面常驻；手机默认收起，标题栏「属性」抽屉式打开）
+        if !compact || self.right_open {
             egui::SidePanel::right("right")
-                .frame(egui::Frame { fill: Color32::WHITE, inner_margin: egui::Margin::same(12.0),
+                .frame(egui::Frame { fill: Color32::WHITE, inner_margin: egui::Margin::same(if compact { 8.0 } else { 12.0 }),
                     stroke: Stroke::new(1.0, Color32::from_rgb(228, 231, 235)), ..Default::default() })
-                .exact_width(224.0)
+                .exact_width(if compact { 236.0 } else { 224.0 })
                 .show(ctx, |ui| {
+                  egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.horizontal(|ui| {
+                        if compact && ui.small_button("✕").clicked() { self.right_open = false; }
                         for (tab, label) in [(RightTab::Props, "属性"), (RightTab::Anim, "动画"), (RightTab::Layout, "版式与背景")] {
                             let active = self.right_tab == tab;
                             let b = egui::Button::new(RichText::new(label)
@@ -1315,7 +1365,7 @@ impl App {
                             ui.add_space(4.0);
                             for bg in [Bg::White, Bg::Blackboard, Bg::Grid, Bg::Lines] {
                                 let active = self.board.pages[self.page].bg == bg;
-                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(196.0, 52.0), egui::Sense::click());
+                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(if compact { 204.0 } else { 196.0 }, 52.0), egui::Sense::click());
                                 let p = ui.painter();
                                 p.rect_filled(rect, 5.0, bg.base());
                                 if bg == Bg::Grid || bg == Bg::Lines {
@@ -1359,6 +1409,7 @@ impl App {
                             }
                         }
                     }
+                  });
                 });
         }
 
@@ -1382,9 +1433,11 @@ impl App {
             Panel::Formula => 846.0, Panel::Function => 912.0, Panel::Subject => 980.0,
             Panel::None => 0.0,
         };
-        let x = x.min((ctx.screen_rect().width() - 360.0).max(8.0));
+        let scr = ctx.screen_rect();
+        let compact = scr.height() <= 520.0 || scr.width() <= 900.0;
+        let x = x.min((scr.width() - 356.0).max(8.0));
         egui::Area::new(egui::Id::new("dropdown"))
-            .fixed_pos(Pos2::new(x, 122.0))
+            .fixed_pos(Pos2::new(x, if compact { 90.0 } else { 122.0 }))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame {
@@ -1395,7 +1448,8 @@ impl App {
                         color: Color32::from_rgba_unmultiplied(0, 0, 0, 55) },
                     ..Default::default()
                 }.show(ui, |ui| {
-                    ui.set_max_width(340.0);
+                    ui.set_max_width((scr.width() - 44.0).clamp(240.0, 340.0));
+                    ui.set_max_height((scr.height() - if compact { 108.0 } else { 140.0 }).max(160.0));
                     match self.panel {
                         Panel::File => {
                             ui.label(RichText::new("文件").strong().size(14.0));
@@ -1604,38 +1658,44 @@ impl App {
 
     // ---------- teach mode ----------
     fn teach_ui(&mut self, ctx: &egui::Context) {
+        let screen = ctx.screen_rect();
+        let compact = screen.height() <= 520.0 || screen.width() <= 900.0;
         egui::CentralPanel::default()
             .frame(egui::Frame { fill: Color32::from_rgb(24, 26, 30), ..Default::default() })
             .show(ctx, |ui| {
-                let rect = ui.available_rect_before_wrap();
+                let mut rect = ui.available_rect_before_wrap();
+                // 手机上给底部工具条留位，画布不被工具条/退出按钮遮住
+                if compact { rect.max.y -= 62.0; }
                 self.canvas(ui, rect, true);
             });
 
         // exit + page indicator
         egui::Area::new(egui::Id::new("teach_exit"))
-            .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-16.0, 14.0))
+            .anchor(egui::Align2::RIGHT_TOP, if compact { Vec2::new(-8.0, 8.0) } else { Vec2::new(-16.0, 14.0) })
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                let b = egui::Button::new(RichText::new("退出授课").color(Color32::WHITE).size(13.5))
+                let b = egui::Button::new(RichText::new("退出授课").color(Color32::WHITE).size(if compact { 12.5 } else { 13.5 }))
                     .fill(Color32::from_rgba_unmultiplied(30, 34, 40, 215)).rounding(18.0)
-                    .min_size(Vec2::new(104.0, 36.0));
+                    .min_size(if compact { Vec2::new(88.0, 32.0) } else { Vec2::new(104.0, 36.0) });
                 if ui.add(b).clicked() { self.mode = Mode::Prep; }
             });
 
         // floating toolbar
         egui::Area::new(egui::Id::new("teach_tools"))
-            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -18.0))
+            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, if compact { -6.0 } else { -18.0 }))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame {
                     fill: Color32::from_rgba_unmultiplied(30, 34, 40, 232),
                     rounding: egui::Rounding::same(16.0),
-                    inner_margin: egui::Margin::symmetric(12.0, 8.0),
+                    inner_margin: egui::Margin::symmetric(if compact { 8.0 } else { 12.0 }, if compact { 5.0 } else { 8.0 }),
                     stroke: Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 40)),
                     shadow: egui::epaint::Shadow { offset: Vec2::new(0.0, 6.0), blur: 20.0, spread: 0.0,
                         color: Color32::from_rgba_unmultiplied(0, 0, 0, 90) },
                     ..Default::default()
                 }.show(ui, |ui| {
+                  ui.set_max_width((screen.width() - 16.0).max(280.0));
+                  egui::ScrollArea::horizontal().show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
                         let tools = [
                             (Tool::Select, "选择"), (Tool::Pen, "笔"),
@@ -1645,18 +1705,18 @@ impl App {
                         for (t, label) in tools {
                             let active = self.tool == t
                                 || (label == "形状" && matches!(self.tool, Tool::Shape(_)));
-                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(54.0, 52.0), egui::Sense::click());
+                            let (rect, resp) = ui.allocate_exact_size(if compact { Vec2::new(46.0, 44.0) } else { Vec2::new(54.0, 52.0) }, egui::Sense::click());
                             let p = ui.painter();
                             if active { p.rect_filled(rect, 10.0, GREEN); }
                             else if resp.hovered() { p.rect_filled(rect, 10.0, Color32::from_rgba_unmultiplied(255, 255, 255, 28)); }
-                            draw_tool_icon(p, label, rect.center() + Vec2::new(0.0, -9.0));
-                            p.text(rect.center() + Vec2::new(0.0, 14.0), egui::Align2::CENTER_CENTER, label,
-                                egui::FontId::proportional(11.5), Color32::from_rgb(215, 220, 226));
+                            draw_tool_icon(p, label, rect.center() + Vec2::new(0.0, if compact { -8.0 } else { -9.0 }));
+                            p.text(rect.center() + Vec2::new(0.0, if compact { 12.0 } else { 14.0 }), egui::Align2::CENTER_CENTER, label,
+                                egui::FontId::proportional(if compact { 10.5 } else { 11.5 }), Color32::from_rgb(215, 220, 226));
                             if resp.clicked() { self.tool = t; }
                         }
                         ui.separator();
                         for (_, c) in PALETTE.iter().take(6) {
-                            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(24.0), egui::Sense::click());
+                            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(if compact { 21.0 } else { 24.0 }), egui::Sense::click());
                             ui.painter().circle_filled(rect.center(), 9.0, col(*c));
                             if self.color == *c {
                                 ui.painter().circle_stroke(rect.center(), 11.5, Stroke::new(2.0, GREEN));
@@ -1665,13 +1725,13 @@ impl App {
                         }
                         ui.separator();
                         let nav = |ui: &mut egui::Ui, icon: &str, label: &str| -> bool {
-                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(54.0, 52.0), egui::Sense::click());
+                            let (rect, resp) = ui.allocate_exact_size(if compact { Vec2::new(46.0, 44.0) } else { Vec2::new(54.0, 52.0) }, egui::Sense::click());
                             let p = ui.painter();
                             if resp.hovered() { p.rect_filled(rect, 10.0, Color32::from_rgba_unmultiplied(255, 255, 255, 28)); }
-                            p.text(rect.center() + Vec2::new(0.0, -9.0), egui::Align2::CENTER_CENTER, icon,
-                                egui::FontId::proportional(19.0), Color32::WHITE);
-                            p.text(rect.center() + Vec2::new(0.0, 14.0), egui::Align2::CENTER_CENTER, label,
-                                egui::FontId::proportional(11.5), Color32::from_rgb(215, 220, 226));
+                            p.text(rect.center() + Vec2::new(0.0, if compact { -8.0 } else { -9.0 }), egui::Align2::CENTER_CENTER, icon,
+                                egui::FontId::proportional(if compact { 17.0 } else { 19.0 }), Color32::WHITE);
+                            p.text(rect.center() + Vec2::new(0.0, if compact { 12.0 } else { 14.0 }), egui::Align2::CENTER_CENTER, label,
+                                egui::FontId::proportional(if compact { 10.5 } else { 11.5 }), Color32::from_rgb(215, 220, 226));
                             resp.clicked()
                         };
                         if nav(ui, "↩", "撤销") { self.do_undo(); }
@@ -1691,6 +1751,7 @@ impl App {
                             self.selected = None;
                         }
                     });
+                  });
                 });
             });
     }

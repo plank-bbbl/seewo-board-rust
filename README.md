@@ -16,6 +16,10 @@
 
 ![导入希沃课件 .enbx](docs/screenshot-enbx.png)
 
+![手机横屏备课](docs/screenshot-phone-prep.png)
+
+![手机横屏授课](docs/screenshot-phone-teach.png)
+
 </div>
 
 ## ✨ 功能
@@ -29,6 +33,10 @@
   - 课堂活动：计时器、随机点名（真能用）；多媒体为占位框（文件插入未实现，面板明说）
 - 📄 **页面栏**：「+ 新建页面」、缩略图带页码、选中高亮、右键复制/删除页面
 - 🎨 **版式与背景**：白板/黑板/网格/横线背景预览切换，标题页/标题+正文版式一键插入；动画页签明说未实现
+
+### 手机横屏适配（Android / 小窗口）
+- 📱 Android 打开**强制横屏**（`sensorLandscape`，左右横屏均可）
+- 紧凑布局：标题栏/Ribbon/状态栏收紧，Ribbon 与授课工具条可横向滚动不截断；左侧页面栏默认收起成窄条、右侧属性面板默认收起（标题栏「页面 / 属性」抽屉式开关）；画布自动占满可用区，授课工具条不遮画布
 
 ### 授课模式
 - 全屏课件 + 底部悬浮工具条：选择/笔/荧光笔/橡皮/形状/文本、笔色、撤销、上一页/下一页（末页自动新建）
@@ -60,7 +68,7 @@
 | Linux x86_64 | `seewo-board-rust-linux-x86_64` | `chmod +x` 后运行，需 libxkbcommon 等桌面库 |
 | macOS Apple Silicon | `seewo-board-rust-macos-arm64` | 首次运行右键→打开（未签名） |
 | macOS Intel | `seewo-board-rust-macos-x86_64` | 同上 |
-| Android arm64 | `seewo-board-rust-android-arm64.apk` | 手机/平板安装，触摸书写 |
+| Android arm64 | `seewo-board-rust-android-arm64.apk` | 手机/平板安装，打开强制横屏，触摸书写 |
 | Web | GitHub Pages 演示 | 浏览器直接打开 |
 
 ## 🖥️ 平台支持与验证情况
