@@ -1,6 +1,6 @@
 [package]
 name = "seewo-board-rust"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Cross-platform classroom whiteboard rewritten in Rust (unofficial, from scratch)"
 license = "MIT"
