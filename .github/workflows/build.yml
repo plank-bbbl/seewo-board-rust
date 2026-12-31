@@ -56,7 +56,7 @@ jobs:
           java-version: "17"
       - name: Setup Android SDK/NDK
         uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
+      - run: yes | sdkmanager --licenses > /dev/null; sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
       - run: cargo install cargo-apk --locked
       - name: Build APK (arm64)
         env:

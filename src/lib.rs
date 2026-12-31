@@ -623,6 +623,7 @@ pub fn setup_fonts(ctx: &egui::Context) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_app(options: eframe::NativeOptions) -> eframe::Result {
     eframe::run_native("希沃白板5 Rust重写版", options, Box::new(|cc| {
         setup_fonts(&cc.egui_ctx);
