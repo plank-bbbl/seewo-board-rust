@@ -63,11 +63,21 @@ jobs:
           $SDKM "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
           ls $ANDROID_SDK_ROOT/ndk/
       - run: cargo install cargo-apk --locked
-      - name: Build APK (arm64)
+      - name: Build APK (arm64, CI-generated release keystore)
         env:
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/26.3.11579264
-        run: cargo apk build --target aarch64-linux-android --lib
-      - run: cp target/debug/apk/seewo-board-rust.apk seewo-board-rust-android-arm64.apk
+        run: |
+          keytool -genkeypair -keystore release.keystore -alias seewo -keyalg RSA -keysize 2048 -validity 10000 -storepass seewo-ci -keypass seewo-ci -dname "CN=seewo-board-rust CI"
+          cat >> Cargo.toml <<'EOF'
+
+          [package.metadata.android.signing.release]
+          path = "release.keystore"
+          keystore_password = "seewo-ci"
+          key_alias = "seewo"
+          key_password = "seewo-ci"
+          EOF
+          cargo apk build --release --target aarch64-linux-android --lib
+      - run: cp target/release/apk/seewo-board-rust.apk seewo-board-rust-android-arm64.apk
       - uses: actions/upload-artifact@v4
         with:
           name: seewo-board-rust-android-arm64.apk
