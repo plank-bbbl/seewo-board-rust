@@ -1,0 +1,89 @@
+name: build-all-platforms
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact: seewo-board-rust-linux-x86_64
+            bin: target/x86_64-unknown-linux-gnu/release/seewo-board-rust
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: seewo-board-rust-windows-x86_64.exe
+            bin: target/x86_64-pc-windows-msvc/release/seewo-board-rust.exe
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            artifact: seewo-board-rust-macos-arm64
+            bin: target/aarch64-apple-darwin/release/seewo-board-rust
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            artifact: seewo-board-rust-macos-x86_64
+            bin: target/x86_64-apple-darwin/release/seewo-board-rust
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Linux deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev
+      - run: cargo build --release --target ${{ matrix.target }}
+      - run: cp "${{ matrix.bin }}" "${{ matrix.artifact }}"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Setup Android SDK/NDK
+        uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
+      - run: cargo install cargo-apk --locked
+      - name: Build APK (arm64)
+        env:
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}/ndk/26.3.11579264
+        run: cargo apk build --release --target aarch64-linux-android --lib
+      - run: cp target/release/apk/seewo-board-rust.apk seewo-board-rust-android-arm64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seewo-board-rust-android-arm64.apk
+          path: seewo-board-rust-android-arm64.apk
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo build --release --target wasm32-unknown-unknown --lib
+      - name: wasm-bindgen
+        run: |
+          VER=$(grep -A1 'name = "wasm-bindgen"' Cargo.lock | grep version | head -1 | cut -d'"' -f2)
+          curl -sL "https://github.com/rustwasm/wasm-bindgen/releases/download/${VER}/wasm-bindgen-${VER}-x86_64-unknown-linux-musl.tar.gz" | tar xz
+          mkdir -p dist-web
+          ./wasm-bindgen-${VER}-x86_64-unknown-linux-musl/wasm-bindgen --target web --out-dir dist-web target/wasm32-unknown-unknown/release/seewo_board_rust.wasm
+          cp web/index.html dist-web/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seewo-board-rust-web
+          path: dist-web
