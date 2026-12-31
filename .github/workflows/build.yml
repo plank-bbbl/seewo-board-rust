@@ -22,10 +22,6 @@ jobs:
             target: aarch64-apple-darwin
             artifact: seewo-board-rust-macos-arm64
             bin: target/aarch64-apple-darwin/release/seewo-board-rust
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            artifact: seewo-board-rust-macos-x86_64
-            bin: target/x86_64-apple-darwin/release/seewo-board-rust
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +38,19 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}
+      # macOS Intel cross-compiled on the same (arm64) runner: a second
+      # macos job queues for a very long time / gets cancelled.
+      - name: macOS Intel cross-build
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: |
+          rustup target add x86_64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          cp target/x86_64-apple-darwin/release/seewo-board-rust seewo-board-rust-macos-x86_64
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'aarch64-apple-darwin'
+        with:
+          name: seewo-board-rust-macos-x86_64
+          path: seewo-board-rust-macos-x86_64
 
   android:
     runs-on: ubuntu-latest
